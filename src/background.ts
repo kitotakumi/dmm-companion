@@ -32,7 +32,7 @@ export function launchAgent(options: BackgroundOptions): string {
     "--transcribe-model",
     options.transcriptionModel,
     "--question-model",
-    options.questionModel ?? "gemini-3.8-flash-low",
+    options.questionModel ?? "gemini-4-hydrogen-low",
     "--port",
     String(options.port),
   ];
