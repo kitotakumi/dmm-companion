@@ -1,9 +1,17 @@
 import { assessSpeaking } from "./assessment";
-import { prepareAudio } from "./audio";
+import { conversationClips, prepareAudio } from "./audio";
 import { eachConcurrently } from "./concurrency";
+import {
+  answerConversationQuestion,
+  type ConversationAI,
+  type ConversationClips,
+  type ConversationTask,
+  createConversation,
+} from "./conversation";
 import { SessionExpired } from "./dmm";
 import { type Feedback, feedbackSchema, type Lesson, safeError } from "./domain";
 import { agyResponse, askGemini } from "./gemini";
+import { readGroqSettings } from "./groq";
 import { discoverRecording, syncHistory } from "./importer";
 import { LoginRejected, setupLogin } from "./login";
 import { measureSpeaking } from "./metrics";
@@ -55,6 +63,7 @@ export async function listenWithGemini(store: Store, lesson: Lesson, model: stri
     prompt,
     model,
     schema: { name: "feedback", shape: feedbackSchema },
+    readable: [store.path(lesson.audio.file)],
     workDir: store.path("work", lesson.id),
     log: store.path("analyses", `${lesson.id}-${Date.now()}.json`),
   });
@@ -84,6 +93,7 @@ export class Companion {
   /** Lessons waiting for a teacher transcript, the first being transcribed. */
   readonly transcription = { queue: [] as string[] };
   private transcribing = false;
+  conversationTask?: ConversationTask;
   constructor(
     readonly store: Store,
     /** Writes the review from the whole lesson recording. */
@@ -91,9 +101,67 @@ export class Companion {
     private readonly savedLogin: SavedLogin,
     /** Transcribes the learner's voice verbatim for speaking metrics; a fast model is enough. */
     readonly transcriptionModel: string,
+    private readonly conversationTools: { ask: ConversationAI; clips: ConversationClips } = {
+      ask: askGemini,
+      clips: conversationClips,
+    },
+    readonly questionModel: string = transcriptionModel,
     /** Writes a lesson's teacher transcript; tests replace it to stay off Groq. */
     private readonly transcriber = transcribeTeacher,
   ) {}
+  /** Shares the existing work lock so recording preparation and AI jobs cannot overwrite each other. */
+  startConversation(id: string, question?: { segmentId: string; text: string; wholeLesson?: boolean }): void {
+    if (this.working) throw new Error("現在の処理が終わってから実行してください。");
+    const lesson = this.store.lesson(id);
+    if (!lesson.attended) throw new Error("未受講のレッスンには会話ログを作成できません。");
+    this.working = true;
+    const task: ConversationTask = { lessonId: id, segmentId: question?.segmentId, busy: true, error: "" };
+    this.conversationTask = task;
+    this.status = {
+      busy: true,
+      message: question ? "会話についての回答を作成中" : "会話ログを作成中",
+      error: "",
+    };
+    void (async () => {
+      try {
+        if (question) {
+          await answerConversationQuestion(
+            this.store,
+            lesson,
+            question.segmentId,
+            question.text,
+            this.questionModel,
+            this.conversationTools.ask,
+            question.wholeLesson,
+          );
+        } else {
+          await this.signedIn(() => prepareAudio(this.store, lesson));
+          // With Groq set up, the teacher's side is its transcript, which spends none of the Gemini quota.
+          if (
+            lesson.tracks.some((t) => t.role === "Teacher") &&
+            !lesson.teacherTranscript &&
+            readGroqSettings(this.store.root)
+          )
+            await this.transcriber(this.store, lesson);
+          await createConversation(
+            this.store,
+            lesson,
+            this.transcriptionModel,
+            this.conversationTools.ask,
+            this.conversationTools.clips,
+          );
+        }
+      } catch (error) {
+        task.error = safeError(error);
+      } finally {
+        task.busy = false;
+        this.working = false;
+        this.status.busy = false;
+        this.status.message = "";
+        void this.drain();
+      }
+    })();
+  }
   async setup(identity: LoginIdentity): Promise<void> {
     if (this.working) throw new Error("現在の処理が終わってからログインしてください。");
     this.working = true;
