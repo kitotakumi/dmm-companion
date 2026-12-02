@@ -20,6 +20,7 @@ import {
 import { command } from "./process";
 import { speakingFacts } from "./speaking-facts";
 import { atomicJson, type Store } from "./store";
+import { savedTeacherSchema } from "./teacher-transcript";
 import { clock, plainTimes } from "./timestamps";
 
 export const recordsSettingsSchema = z.object({
@@ -90,13 +91,9 @@ const adviceFrom = (from: SavedAdvice["from"]) =>
   from === "focus" ? "次の一歩" : from === "nextLesson" ? "次のレッスンへ" : `CEFR ${aspectLabel[from]}`;
 
 const learnerSchema = z.object({ model: z.string(), transcript: z.string() });
-const teacherSchema = z.object({
-  model: z.string(),
-  lines: z.array(z.object({ at: z.number(), text: z.string() })),
-});
 export type Transcripts = {
   learner?: z.infer<typeof learnerSchema>;
-  teacher?: z.infer<typeof teacherSchema>;
+  teacher?: z.infer<typeof savedTeacherSchema>;
 };
 
 /** A lesson's transcripts as saved in analyses/, leaving out one that is missing or unreadable. */
@@ -110,7 +107,7 @@ function transcriptsOf(root: string, lesson: Lesson): Transcripts {
       return undefined;
     }
   };
-  return { learner: read("learner", learnerSchema), teacher: read("teacher", teacherSchema) };
+  return { learner: read("learner", learnerSchema), teacher: read("teacher", savedTeacherSchema) };
 }
 
 /**

@@ -1,5 +1,27 @@
 import { expect, test } from "bun:test";
-import { teacherLines } from "../src/teacher-transcript";
+import { savedTeacherSchema, teacherLines } from "../src/teacher-transcript";
+
+test("保存した先生の発言は、Groqの行でも、会話用にGeminiが書いた区間でも行として読む", () => {
+  const groq = { model: "whisper-large-v3-turbo", transcribedAt: "", lines: [{ at: 1.5, text: "Hi." }] };
+  expect(savedTeacherSchema.parse(groq)).toEqual({
+    model: "whisper-large-v3-turbo",
+    lines: [{ at: 1.5, text: "Hi." }],
+  });
+  const gemini = {
+    model: "gemini-4-hydrogen-low",
+    transcribedAt: "",
+    transcript: "Hi.\nHow are you?",
+    segments: [
+      { id: "teacher-0-0", start: 2, end: 3, text: "Hi." },
+      { id: "teacher-saved-1", start: null, end: null, text: "How are you?" },
+    ],
+  };
+  expect(savedTeacherSchema.parse(gemini)).toEqual({
+    model: "gemini-4-hydrogen-low",
+    lines: [{ at: 2, text: "Hi." }],
+  });
+  expect(savedTeacherSchema.safeParse({ model: "x" }).success).toBe(false);
+});
 
 const heardThroughout = [{ start: 0, end: 1000 }];
 /** Words one after another without pauses, from `start`, a quarter second each. */

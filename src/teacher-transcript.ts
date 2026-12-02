@@ -8,6 +8,24 @@ import { atomicJson, type Store } from "./store";
 /** One stretch of the teacher's speech and the second it starts at on the lesson recording. */
 export type TeacherLine = { at: number; text: string };
 
+/**
+ * analyses/<id>.teacher.json as the listening review and the records read it: the lines written here, or
+ * the segments the conversation's shared transcript (transcription.ts) writes when Gemini transcribed the
+ * teacher, each timed segment becoming a line at its start.
+ */
+export const savedTeacherSchema = z.union([
+  z.object({ model: z.string(), lines: z.array(z.object({ at: z.number(), text: z.string() })) }),
+  z
+    .object({
+      model: z.string().optional(),
+      segments: z.array(z.object({ start: z.number().nullable(), text: z.string() })),
+    })
+    .transform(({ model, segments }) => ({
+      model: model ?? "unknown",
+      lines: segments.flatMap((s) => (s.start === null ? [] : [{ at: s.start, text: s.text }])),
+    })),
+]);
+
 // Whisper writes in the style of its prompt. Without a punctuated one it can write a whole recording in
 // lowercase without punctuation, which leaves no sentence ends to cut lines at.
 const style = "Hello! How are you today? I'm good, thanks. Let's get started.";

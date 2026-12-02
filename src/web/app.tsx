@@ -5,6 +5,7 @@ import type { Lesson, Library, OwnExpression, SavedAdvice } from "../domain";
 import { slackShareText } from "../share";
 import { clock, span, timedSegments } from "../timestamps";
 import { LessonAssessment } from "./assessment";
+import { LessonConversation } from "./conversation";
 import { ExpressionForm } from "./expression-form";
 import { Growth } from "./growth";
 import { TeacherLines } from "./listening";
@@ -101,6 +102,7 @@ function App() {
   const [jotting, setJotting] = useState(false);
   const [editing, setEditing] = useState("");
   const sidebar = useRef<HTMLElement>(null);
+  const [lessonView, setLessonView] = useState<"reflection" | "conversation">("reflection");
   const audio = useRef<HTMLAudioElement>(null);
   const stopAt = useRef<number | null>(null);
   // One native-example player at a time: which card and which word.
@@ -819,8 +821,35 @@ function App() {
                         </audio>
                       </div>
                     )}
-                    {(lesson.feedback || lesson.teacherTranscript) && teacherLines}
-                    {lesson.feedback ? (
+                    <fieldset className="lesson-view-switch" aria-label="レッスンの表示">
+                      <button
+                        type="button"
+                        aria-pressed={lessonView === "reflection"}
+                        onClick={() => setLessonView("reflection")}
+                      >
+                        振り返り
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={lessonView === "conversation"}
+                        onClick={() => setLessonView("conversation")}
+                      >
+                        会話と質問
+                      </button>
+                    </fieldset>
+                    {lessonView === "reflection" &&
+                      (lesson.feedback || lesson.teacherTranscript) &&
+                      teacherLines}
+                    {lessonView === "conversation" ? (
+                      <LessonConversation
+                        lessonId={lesson.id}
+                        teacher={lesson.teacher}
+                        available={lesson.attended && Boolean(lesson.audio || lesson.tracks.length)}
+                        busy={busy}
+                        request={api}
+                        play={play}
+                      />
+                    ) : lesson.feedback ? (
                       <>
                         {lesson.feedback.source === "audio_transcript" && (
                           <p className="analysis-basis">
@@ -875,6 +904,8 @@ function App() {
                           error={lesson.assessmentError}
                           timed={(text) => timed(lesson, text)}
                           star={(text) => adviceStar(lesson, text)}
+                          busy={busy}
+                          onRetry={() => void act(() => post("/api/assess", { ids: [lesson.id] }))}
                         />
                         <LessonSpeaking
                           metrics={lesson.metrics}
