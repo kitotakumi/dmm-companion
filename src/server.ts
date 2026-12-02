@@ -5,6 +5,7 @@ import type { Companion } from "./coach";
 import { readConversation } from "./conversation";
 import { type Lesson, type OwnExpression, ownExpressionFields, type SavedAdvice, safeError } from "./domain";
 import type { RecordsSync } from "./records";
+import { savedTeacherSchema } from "./teacher-transcript";
 import index from "./web/index.html";
 
 /** A change to an expression the learner wrote: rewritten fields, or its reviewed and favorite marks. */
@@ -200,8 +201,10 @@ export function serve(
           const file = Bun.file(store.path("analyses", `${store.lesson(teacher[1]).id}.teacher.json`));
           if (!(await file.exists()))
             return Response.json({ error: "先生の発言の書き起こしがありません。" }, { status: 404 });
-          const saved = (await file.json()) as { lines: unknown; model: string };
-          return Response.json({ lines: saved.lines, model: saved.model });
+          const saved = savedTeacherSchema.safeParse(await file.json());
+          if (!saved.success)
+            return Response.json({ error: "先生の発言の書き起こしを読めませんでした。" }, { status: 500 });
+          return Response.json(saved.data);
         }
         const review = /^\/api\/lessons\/([\w-]+)\/review$/.exec(url.pathname);
         if (review?.[1] && request.method === "POST") {
