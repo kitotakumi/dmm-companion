@@ -11,23 +11,38 @@ export class CommandError extends Error {
   }
 }
 
+/** Runs a command and returns its stdout; `input` is written to its stdin, which is otherwise closed. */
 export async function command(
   args: string[],
-  options: { cwd?: string; timeout?: number; log?: string; env?: Record<string, string> } = {},
+  options: {
+    cwd?: string;
+    timeout?: number;
+    log?: string;
+    env?: Record<string, string>;
+    input?: string;
+  } = {},
 ): Promise<string> {
   const executable = args[0];
   if (!executable || !Bun.which(executable))
     throw new Error(`${executable} が見つかりません。インストールしてPATHを確認してください。`);
   const fd = options.log ? openSync(options.log, "w", 0o600) : undefined;
   let timedOut = false;
-  const child = Bun.spawn(args, {
-    cwd: options.cwd,
-    // Variables given are added to the app's own environment, not put in its place.
-    env: options.env && { ...process.env, ...options.env },
-    stdin: "ignore",
-    stdout: fd ?? "pipe",
-    stderr: "pipe",
-  });
+  const spawn = () =>
+    Bun.spawn(args, {
+      cwd: options.cwd,
+      // Variables given are added to the app's own environment, not put in its place.
+      env: options.env && { ...process.env, ...options.env },
+      stdin: options.input === undefined ? "ignore" : new Blob([options.input]),
+      stdout: fd ?? "pipe",
+      stderr: "pipe",
+    });
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn();
+  } catch (error) {
+    if (fd !== undefined) closeSync(fd);
+    throw error;
+  }
   const terminate = () => {
     kill(child);
   };

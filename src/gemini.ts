@@ -69,7 +69,8 @@ export function jsonIn(text: string): unknown {
  * Asks Gemini (through agy) to answer in the given schema. The raw run is kept at `log` so a failed
  * or surprising answer can be inspected; `workDir` is agy's working directory. `readable` are the files
  * the model may open: Gemini 4 opens recordings with read_file, which headless agy denies unless each
- * file is allowed by name.
+ * file is allowed by name. The prompt goes to agy on stdin, which puts it in print mode: on Windows a
+ * command line holds at most 32,767 characters, fewer than a question about the whole lesson sends.
  */
 export async function askGemini(request: {
   prompt: string;
@@ -88,8 +89,6 @@ export async function askGemini(request: {
     command(
       [
         "agy",
-        "-p",
-        request.prompt,
         "--model",
         request.model,
         "--output-format",
@@ -101,7 +100,7 @@ export async function askGemini(request: {
         "--settings",
         JSON.stringify({ permissions: { allow: request.readable.map((file) => `read_file(${file})`) } }),
       ],
-      { cwd: request.workDir, timeout: 16 * 60_000, log: request.log },
+      { cwd: request.workDir, timeout: 16 * 60_000, log: request.log, input: request.prompt },
     );
   const attempts = Math.max(1, Math.min(4, request.attempts ?? 4));
   for (let attempt = 1; ; attempt++) {
