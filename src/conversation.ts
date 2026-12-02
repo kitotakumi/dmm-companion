@@ -93,17 +93,19 @@ export function readConversation(store: Store, id: string): Conversation | undef
   return saved;
 }
 
+/** Transcribes the missing speakers among `roles`; a speaker left out of `roles` stays pending. */
 export async function createConversation(
   store: Store,
   lesson: Lesson,
   model: string,
   ask: ConversationAI = askGemini,
   clipsFor: ConversationClips = conversationClips,
+  roles: SpeechRole[] = ["Student", "Teacher"],
 ): Promise<Conversation> {
   const saved = readConversation(store, lesson.id);
   if (saved && !saved.pendingRoles?.length) return saved;
   // Sequential roles stop immediately on quota failure. Cached/legacy learner text is never retranscribed.
-  for (const role of ["Student", "Teacher"] as SpeechRole[])
+  for (const role of roles)
     if (lesson.tracks.some((t) => t.role === role))
       await ensureSpeech(store, lesson, role, model, ask, clipsFor);
   const conversation = composeConversation(store, lesson, saved);

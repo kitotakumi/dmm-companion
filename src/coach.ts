@@ -137,19 +137,26 @@ export class Companion {
         } else {
           await this.signedIn(() => prepareAudio(this.store, lesson));
           // With Groq set up, the teacher's side is its transcript, which spends none of the Gemini quota.
-          if (
+          // When Groq fails, the conversation holds the learner's side and the teacher's stays pending.
+          const groq =
             lesson.tracks.some((t) => t.role === "Teacher") &&
-            !lesson.teacherTranscript &&
-            readGroqSettings(this.store.root)
-          )
-            await this.transcriber(this.store, lesson);
+            readGroqSettings(this.store.root) !== undefined;
+          if (groq && !lesson.teacherTranscript) await this.transcribeTeacherOf(lesson);
+          const teacherFailed = groq && !lesson.teacherTranscript;
+          const failure = `先生の発言の書き起こしに失敗しました: ${lesson.teacherTranscriptError ?? "原因は不明です。"}`;
+          if (teacherFailed && !lesson.tracks.some((t) => t.role === "Student")) throw new Error(failure);
           await createConversation(
             this.store,
             lesson,
             this.transcriptionModel,
             this.conversationTools.ask,
             this.conversationTools.clips,
+            teacherFailed ? ["Student"] : undefined,
           );
+          // Saving lets the records pick up the transcript the conversation wrote.
+          this.store.save();
+          if (teacherFailed)
+            task.error = `${failure} 会話ログには受講者の発言だけを入れました。「不足分の会話を追加」でやり直せます。`;
         }
       } catch (error) {
         task.error = safeError(error);
@@ -338,6 +345,14 @@ export class Companion {
     this.store.save();
     void this.transcribeQueued();
     return count;
+  }
+  /**
+   * Transcribes the lesson's teacher through the same queue as the page's button, so Groq never gets the
+   * same lesson twice at once, and resolves once the lesson has left the queue; a failure is kept on it.
+   */
+  private async transcribeTeacherOf(lesson: Lesson): Promise<void> {
+    this.transcribe([lesson.id]);
+    while (this.transcription.queue.includes(lesson.id)) await Bun.sleep(200);
   }
   private async transcribeQueued(): Promise<void> {
     if (this.transcribing) return;
