@@ -1,5 +1,6 @@
 import { assessSpeaking } from "./assessment";
 import { conversationClips, prepareAudio } from "./audio";
+import { askClaude, type ClaudeAI, readClaudeSettings } from "./claude";
 import { eachConcurrently } from "./concurrency";
 import {
   answerConversationQuestion,
@@ -20,12 +21,22 @@ import type { SavedLogin } from "./saved-login";
 import { atomicJson, type Store } from "./store";
 import { transcribeTeacher } from "./teacher-transcript";
 import { mapFeedbackProse, withinRecording } from "./timestamps";
+import {
+  transcriptFeedbackSchema,
+  transcriptReviewPrompt,
+  transcriptReviewSystem,
+  transcriptSpeakers,
+} from "./transcript-review";
+import { ensureSpeech } from "./transcription";
 
 export function parseFeedback(stdout: string, seconds: number): Feedback {
-  const feedback = mapFeedbackProse(feedbackSchema.parse(agyResponse(stdout)), (prose) =>
-    withinRecording(prose, seconds),
-  );
-  // Gemini estimates timestamps from audio and can overshoot the end; drop the seek target but keep the note.
+  return checkedFeedback(feedbackSchema.parse(agyResponse(stdout)), seconds);
+}
+
+/** Holds a review to the rules every model's answer follows before it is saved. */
+function checkedFeedback(answer: Feedback, seconds: number): Feedback {
+  const feedback = mapFeedbackProse(answer, (prose) => withinRecording(prose, seconds));
+  // A model's timestamps can overshoot the end; drop the seek target but keep the note.
   for (const expression of feedback.expressions)
     if (expression.at !== null && expression.at >= seconds) expression.at = null;
   // Comprehension is inferred from how the learner reacted, never observed directly.
@@ -67,7 +78,38 @@ export async function listenWithGemini(store: Store, lesson: Lesson, model: stri
     workDir: store.path("work", lesson.id),
     log: store.path("analyses", `${lesson.id}-${Date.now()}.json`),
   });
-  const feedback = parseFeedback(stdout, lesson.audio.seconds);
+  saveReview(store, lesson, model, parseFeedback(stdout, lesson.audio.seconds));
+}
+
+/**
+ * Has Claude write the review from the saved transcripts of both speakers, which keep the learner's
+ * hesitations and restarts as said. Claude never hears the voices, so the review has no pronunciation notes.
+ */
+export async function reviewWithClaude(
+  store: Store,
+  lesson: Lesson,
+  model: string,
+  ask: ClaudeAI = askClaude,
+): Promise<void> {
+  if (!lesson.audio) throw new Error("分析する音声がありません。");
+  const answer = transcriptFeedbackSchema.parse(
+    await ask({
+      system: transcriptReviewSystem,
+      prompt: transcriptReviewPrompt(store, lesson),
+      model,
+      schema: transcriptFeedbackSchema,
+      workDir: store.path("work", lesson.id),
+      log: store.path("analyses", `${lesson.id}-${Date.now()}.json`),
+    }),
+  );
+  const feedback = checkedFeedback(
+    { ...answer, source: "audio_transcript", speakerIdentification: transcriptSpeakers },
+    lesson.audio.seconds,
+  );
+  saveReview(store, lesson, model, feedback);
+}
+
+function saveReview(store: Store, lesson: Lesson, model: string, feedback: Feedback): void {
   atomicJson(store.path("analyses", `${lesson.id}.json`), {
     model,
     analyzedAt: new Date().toISOString(),
@@ -96,7 +138,7 @@ export class Companion {
   conversationTask?: ConversationTask;
   constructor(
     readonly store: Store,
-    /** Writes the review from the whole lesson recording. */
+    /** Judges the CEFR estimate, and writes the review from the whole recording unless Claude writes it. */
     readonly model: string,
     private readonly savedLogin: SavedLogin,
     /** Transcribes the learner's voice verbatim for speaking metrics; a fast model is enough. */
@@ -108,6 +150,8 @@ export class Companion {
     readonly questionModel: string = transcriptionModel,
     /** Writes a lesson's teacher transcript; tests replace it to stay off Groq. */
     private readonly transcriber = transcribeTeacher,
+    /** Writes reviews once `dmm claude` is set; tests replace it to stay off Claude. */
+    private readonly claude: ClaudeAI = askClaude,
   ) {}
   /** Shares the existing work lock so recording preparation and AI jobs cannot overwrite each other. */
   startConversation(id: string, question?: { segmentId: string; text: string; wholeLesson?: boolean }): void {
@@ -137,7 +181,8 @@ export class Companion {
         } else {
           await this.signedIn(() => prepareAudio(this.store, lesson));
           // With Groq set up, the teacher's side is its transcript, which spends none of the Gemini quota.
-          // When Groq fails, the conversation holds the learner's side and the teacher's stays pending.
+          // When Groq fails, the conversation holds the learner's side and the teacher's stays pending; the
+          // learner's needs a saved transcript, as Groq, which writes it too, is likely to fail for it as well.
           const groq =
             lesson.tracks.some((t) => t.role === "Teacher") &&
             readGroqSettings(this.store.root) !== undefined;
@@ -282,9 +327,13 @@ export class Companion {
           this.store.save();
           await this.signedIn(() => prepareAudio(this.store, lesson));
           lesson.phase = "listening";
-          this.status.message = `${lesson.teacher}先生との録音をGeminiが分析中`;
+          const claude = readClaudeSettings(this.store.root);
+          this.status.message = claude
+            ? `${lesson.teacher}先生とのレッスンを書き起こし中`
+            : `${lesson.teacher}先生との録音をGeminiが分析中`;
           this.store.save();
-          await listenWithGemini(this.store, lesson, this.model);
+          if (claude) await this.reviewFromTranscripts(lesson, claude.model);
+          else await listenWithGemini(this.store, lesson, this.model);
           lesson.phase = "done";
         } catch (error) {
           lesson.phase = "error";
@@ -302,6 +351,33 @@ export class Companion {
       this.status.busy = false;
       this.status.message = "";
     }
+  }
+  /**
+   * Has Claude write the review from Groq's transcripts of both speakers. The teacher's goes through the
+   * transcription queue, so Groq never gets the same lesson twice at once; the learner's is the one the
+   * speaking metrics then reuse.
+   */
+  private async reviewFromTranscripts(lesson: Lesson, model: string): Promise<void> {
+    if (!readGroqSettings(this.store.root))
+      throw new Error(
+        "Claudeの振り返りには、書き起こしに使うGroqのAPIキーが必要です。dmm groqで保存してください。",
+      );
+    if (!lesson.tracks.some((t) => t.role === "Student"))
+      throw new Error(
+        "自分の発言だけの録音トラックがないため、書き起こしから振り返れません。dmm claude offで、Geminiが録音から振り返る設定に戻せます。",
+      );
+    if (lesson.tracks.some((t) => t.role === "Teacher") && !lesson.teacherTranscript) {
+      this.status.message = `${lesson.teacher}先生の発言を書き起こし中`;
+      await this.transcribeTeacherOf(lesson);
+      if (!lesson.teacherTranscript)
+        throw new Error(
+          `先生の発言の書き起こしに失敗しました: ${lesson.teacherTranscriptError ?? "原因は不明です。"}`,
+        );
+    }
+    this.status.message = `${lesson.teacher}先生とのレッスンの自分の発言を書き起こし中`;
+    await this.signedIn(() => ensureSpeech(this.store, lesson, "Student", this.transcriptionModel));
+    this.status.message = `${lesson.teacher}先生とのレッスンの振り返りをClaudeが作成中`;
+    await reviewWithClaude(this.store, lesson, model, this.claude);
   }
   /** Measures speaking metrics without failing the review: an error is kept on the lesson for a retry. */
   private async measure(lesson: Lesson): Promise<void> {
@@ -366,9 +442,15 @@ export class Companion {
           await this.transcriber(this.store, lesson);
         } catch (error) {
           lesson.teacherTranscriptError = safeError(error);
-          this.store.save();
+          try {
+            this.store.save();
+          } catch {
+            // The error stays on the lesson in memory, for whoever waits for the transcript.
+          }
+        } finally {
+          // The lesson leaves the queue however it ended, so whoever waits for it goes on.
+          this.transcription.queue.shift();
         }
-        this.transcription.queue.shift();
       }
     } finally {
       this.transcribing = false;

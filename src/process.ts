@@ -19,6 +19,8 @@ export async function command(
     timeout?: number;
     log?: string;
     env?: Record<string, string>;
+    /** Variables of the app's own environment that the command does not get. */
+    dropEnv?: RegExp;
     input?: string;
   } = {},
 ): Promise<string> {
@@ -27,11 +29,14 @@ export async function command(
     throw new Error(`${executable} が見つかりません。インストールしてPATHを確認してください。`);
   const fd = options.log ? openSync(options.log, "w", 0o600) : undefined;
   let timedOut = false;
+  const inherited = options.dropEnv
+    ? Object.fromEntries(Object.entries(process.env).filter(([name]) => !options.dropEnv?.test(name)))
+    : process.env;
   const spawn = () =>
     Bun.spawn(args, {
       cwd: options.cwd,
       // Variables given are added to the app's own environment, not put in its place.
-      env: options.env && { ...process.env, ...options.env },
+      env: options.env || options.dropEnv ? { ...inherited, ...options.env } : undefined,
       stdin: options.input === undefined ? "ignore" : new Blob([options.input]),
       stdout: fd ?? "pipe",
       stderr: "pipe",

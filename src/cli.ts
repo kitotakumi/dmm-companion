@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AutomaticReviews, readAutomationConfig } from "./automation";
 import { automaticReviewStatus, disableAutomaticReviews, enableAutomaticReviews } from "./background";
+import { defaultClaudeModel, removeClaudeSettings, saveClaudeSettings } from "./claude";
 import { Companion } from "./coach";
 import { MacReviewDelivery } from "./delivery";
 import { type Lesson, type Library, safeError } from "./domain";
@@ -46,11 +47,14 @@ if (values.help) {
   dmm                           振り返りページを開く・履歴と録音一覧を同期
   dmm sync                      新しい履歴と録音一覧を同期
   dmm sync --full               全月を取り直す
-  dmm analyze [lesson-id... | all]  Geminiで未分析レッスンを振り返る
+  dmm analyze [lesson-id... | all]  未分析レッスンを振り返る
   dmm measure [lesson-id... | all]  録音のあるレッスンの発話量・流暢さ・語彙を計測
   dmm assess [lesson-id... | all]   録音のあるレッスンのCEFRの目安を判定
   dmm groq                     発言の書き起こしに使うGroqのAPIキーを保存 (キーは非表示で入力)
   dmm groq off                 GroqのAPIキーを削除
+  dmm claude [MODEL]           振り返りを、Claudeが先生と自分の発言の書き起こしから作る
+                               (claudeコマンドにClaudeのプランでサインイン済みであること。既定: claude-opus-5-5)
+  dmm claude off               振り返りを、Geminiが録音から作る設定に戻す
   dmm records FOLDER           振り返り・書き起こし・ノートをMarkdownでFOLDERのGitリポジトリに書き出し、
                                更新のたびにcommit・push (非公開リポジトリのみ)
   dmm records                  記録の書き出し先を表示
@@ -68,7 +72,7 @@ if (values.help) {
 
   --data-dir PATH   保存先 (既定: ~/.dmm-companion)
   --port NUMBER     ローカルポート (既定: 4317)
-  --model NAME      振り返り・CEFR判定のGeminiモデル (既定: gemini-4-hydrogen-high)
+  --model NAME      CEFR判定と、Claudeを使わないときの振り返りのGeminiモデル (既定: gemini-4-hydrogen-high)
   --transcribe-model NAME  Groqを使わないときの発話の書き起こしのGeminiモデル (既定: gemini-4-hydrogen-low)
   --question-model NAME   会話への質問のGeminiモデル (既定: gemini-4-hydrogen-low)
   --no-open        ページを自動で開かない
@@ -77,7 +81,7 @@ if (values.help) {
   --lesson ID      指定したレッスンの振り返りを開く
 
 初回: dmm setup → メールアドレス・パスワードを入力 → dmm
-必要な外部ツール: agy、ffmpeg (分析)
+必要な外部ツール: agy、ffmpeg (分析)、claude (dmm claudeを使うとき)
 アプリとブラウザUIはこのバイナリに同梱されています。`);
   process.exit(0);
 }
@@ -114,6 +118,7 @@ async function main(): Promise<void> {
       "background",
       "auto",
       "groq",
+      "claude",
       "records",
       "setup",
       "sync",
@@ -206,6 +211,19 @@ async function main(): Promise<void> {
         "auto enable / disable / status / run / doctor / test / email / slackを指定してください。",
       );
     action = "auto-run";
+  }
+  if (action === "claude") {
+    if (positionals[1] === "off") {
+      removeClaudeSettings(root);
+      console.log("振り返りを、Geminiが録音から作る設定に戻しました。");
+      return;
+    }
+    const model = positionals[1] ?? defaultClaudeModel;
+    await saveClaudeSettings(root, model);
+    console.log(
+      `振り返りを、${model}が先生と自分の発言の書き起こしから作ります。Claudeのプランの利用枠を使います。CEFRの判定はGeminiのままです。`,
+    );
+    return;
   }
   if (action === "groq") {
     if (positionals[1] === "off") {
