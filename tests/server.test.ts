@@ -128,8 +128,11 @@ test("会話ログと質問APIは認証・入力・重複実行を検証し、�
   ).toHaveLength(3);
 });
 
-/** A recorded lesson with Groq set up, and a companion whose teacher transcripts come from `transcriber`. */
-function groqLesson(transcriber: (store: Store, lesson: Lesson) => Promise<void>) {
+/**
+ * A recorded lesson with Groq set up and, unless `learner` is false, the learner transcribed by Groq, as
+ * the measurement after a review leaves it, and a companion whose teacher transcripts come from `transcriber`.
+ */
+function groqLesson(transcriber: (store: Store, lesson: Lesson) => Promise<void>, learner = true) {
   const root = mkdtempSync(join(tmpdir(), "dmm-conversation-groq-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const store = new Store(root);
@@ -156,6 +159,15 @@ function groqLesson(transcriber: (store: Store, lesson: Lesson) => Promise<void>
   for (const role of ["teacher", "student"])
     writeFileSync(store.path("work", "test", `${role}.mp3`), "cached audio");
   atomicJson(join(root, "groq.json"), { version: 1, apiKey: "gsk_test", savedAt: "2026-11-02T00:00:00Z" });
+  if (learner)
+    atomicJson(store.path("analyses", "test.learner.json"), {
+      model: "whisper-large-v3-turbo",
+      transcribedAt: "2026-11-02T00:00:00Z",
+      transcript: "I like tennis.",
+      segments: [{ id: "student-line-0", start: 4, end: 6, text: "I like tennis." }],
+      origin: "2026-11-02T00:00:00Z",
+      seconds: 10,
+    });
   const asked: string[] = [];
   const companion = new Companion(
     store,
@@ -188,12 +200,12 @@ async function groqTranscript(store: Store, lesson: Lesson) {
   lesson.teacherTranscript = { model: "whisper-large-v3-turbo", transcribedAt: "2026-11-02", lines: 1 };
 }
 
-test("Groqを設定済みなら、会話ログの講師側はGroqで書き起こしてGeminiに頼まない", async () => {
+test("Groqを設定済みなら、会話ログは講師のGroqの書き起こしと保存済みの受講者の書き起こしで作り、Geminiに頼まない", async () => {
   const { store, companion, asked } = groqLesson(groqTranscript);
   companion.startConversation("test");
   await companion.idle();
   expect(companion.conversationTask?.error).toBe("");
-  expect(asked).toEqual(["conversation-student"]);
+  expect(asked).toEqual([]);
   expect(readConversation(store, "test")?.segments.map((s) => [s.role, s.text])).toEqual([
     ["Teacher", "Do you like sports?"],
     ["Student", "I like tennis."],
@@ -206,12 +218,29 @@ test("Groqが失敗したら受講者の発言だけで会話ログを作り、�
   });
   companion.startConversation("test");
   await companion.idle();
-  expect(asked).toEqual(["conversation-student"]);
+  expect(asked).toEqual([]);
   expect(companion.conversationTask?.error).toContain("Groqの利用上限に達しました。");
   expect(store.lesson("test").teacherTranscriptError).toBe("Groqの利用上限に達しました。");
   const saved = readConversation(store, "test");
   expect(saved?.segments.map((s) => s.role)).toEqual(["Student"]);
   expect(saved?.pendingRoles).toEqual(["Teacher"]);
+});
+
+test("受講者の書き起こしがまだなく、Groqで講師も受講者も書き起こせなければ、会話ログを作らずに理由を表示する", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("invalid key", { status: 401 })) as unknown as typeof fetch;
+  cleanups.push(() => {
+    globalThis.fetch = original;
+  });
+  const { store, companion, asked } = groqLesson(async () => {
+    throw new Error("Groqの利用上限に達しました。");
+  }, false);
+  companion.startConversation("test");
+  await companion.idle();
+  expect(asked).toEqual([]);
+  expect(companion.conversationTask?.error).not.toBe("");
+  expect(store.lesson("test").teacherTranscriptError).toBe("Groqの利用上限に達しました。");
+  expect(readConversation(store, "test")).toBeUndefined();
 });
 
 test("ボタンで講師の書き起こし中に会話ログを作っても、Groqには1回だけ送る", async () => {

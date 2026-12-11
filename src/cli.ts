@@ -49,7 +49,7 @@ if (values.help) {
   dmm analyze [lesson-id... | all]  Geminiで未分析レッスンを振り返る
   dmm measure [lesson-id... | all]  録音のあるレッスンの発話量・流暢さ・語彙を計測
   dmm assess [lesson-id... | all]   録音のあるレッスンのCEFRの目安を判定
-  dmm groq                     先生の発言の書き起こしに使うGroqのAPIキーを保存 (キーは非表示で入力)
+  dmm groq                     発言の書き起こしに使うGroqのAPIキーを保存 (キーは非表示で入力)
   dmm groq off                 GroqのAPIキーを削除
   dmm records FOLDER           振り返り・書き起こし・ノートをMarkdownでFOLDERのGitリポジトリに書き出し、
                                更新のたびにcommit・push (非公開リポジトリのみ)
@@ -69,7 +69,7 @@ if (values.help) {
   --data-dir PATH   保存先 (既定: ~/.dmm-companion)
   --port NUMBER     ローカルポート (既定: 4317)
   --model NAME      振り返り・CEFR判定のGeminiモデル (既定: gemini-4-hydrogen-high)
-  --transcribe-model NAME  発話の書き起こしのGeminiモデル (既定: gemini-4-hydrogen-low)
+  --transcribe-model NAME  Groqを使わないときの発話の書き起こしのGeminiモデル (既定: gemini-4-hydrogen-low)
   --question-model NAME   会話への質問のGeminiモデル (既定: gemini-4-hydrogen-low)
   --no-open        ページを自動で開かない
   --since DATE     自動生成の開始日 (例: 2026-09-01、既定: 初回設定の7日前)
@@ -218,7 +218,7 @@ async function main(): Promise<void> {
     );
     // The key is a credential, so it is typed in rather than left in shell history.
     await saveGroqKey(root, (await hiddenInput("GroqのAPIキー: ")).trim());
-    console.log("GroqのAPIキーを保存しました。先生の発言の書き起こしに使います。");
+    console.log("GroqのAPIキーを保存しました。自分と先生の発言の書き起こしに使います。");
     return;
   }
   if (action === "records") {

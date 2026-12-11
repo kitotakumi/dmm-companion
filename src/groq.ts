@@ -84,7 +84,7 @@ export async function transcribeWithGroq(apiKey: string, file: string, prompt: s
 
 function groqError(status: number, retryAfter: number, body: string): string {
   if (status === 401) return "GroqのAPIキーが無効です。dmm groqで設定し直してください。";
-  if (status === 413) return "先生の録音がGroqに送れる大きさを超えています。";
+  if (status === 413) return "録音がGroqに送れる大きさを超えています。";
   if (status === 429)
     return Number.isFinite(retryAfter)
       ? `Groqの利用上限に達しました。${Math.ceil(retryAfter / 60)}分ほど待ってから再実行してください。`

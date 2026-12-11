@@ -3,6 +3,8 @@ import { z } from "zod";
 import { conversationClips } from "./audio";
 import type { Lesson } from "./domain";
 import { AiQuotaExceeded, agyResponse, askGemini, isQuotaError } from "./gemini";
+import { readGroqSettings } from "./groq";
+import { transcribeLearner } from "./learner-transcript";
 import { atomicJson, type Store } from "./store";
 
 export type SpeechRole = "Student" | "Teacher";
@@ -134,6 +136,10 @@ export async function ensureSpeech(
       return transcript;
     }
   }
+  // With a Groq API key, Groq's Whisper transcribes the learner, keeping hesitations as they were said,
+  // and Gemini is not asked.
+  const groq = role === "Student" ? readGroqSettings(store.root) : undefined;
+  if (groq) return transcribeLearner(store, lesson, groq.apiKey);
   if (!lesson.audio) throw new Error("文字起こしする録音がありません。");
   const audio = lesson.audio;
   const clips = await clipsFor(store, lesson, role);

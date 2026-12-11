@@ -20,11 +20,12 @@ export async function measureSpeaking(
   const teacher = await speakerAudio(store, lesson, "Teacher");
   const learnerSpeech = await speechRuns(learner);
   const teacherSpeech = await speechRuns(teacher);
-  const { transcript } = await ensureSpeech(store, lesson, "Student", model, ask);
+  const speech = await ensureSpeech(store, lesson, "Student", model, ask);
   lesson.metrics = {
-    ...speakingMetrics(learnerSpeech, teacherSpeech, spokenWords(transcript)),
+    ...speakingMetrics(learnerSpeech, teacherSpeech, spokenWords(speech.transcript)),
     measuredAt: new Date().toISOString(),
-    model,
+    // The model that transcribed the learner, which a saved transcript or Groq may make other than `model`.
+    model: speech.model,
   };
   delete lesson.metricsError;
   store.save();
