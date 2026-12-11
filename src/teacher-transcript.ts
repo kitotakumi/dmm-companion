@@ -32,9 +32,9 @@ const style = "Hello! How are you today? I'm good, thanks. Let's get started.";
 
 /**
  * Sound below this level, in dB, is silence. WebRTC noise suppression leaves near-digital silence
- * between the teacher's words, and a softly spoken word stays above it.
+ * between a speaker's words, and a softly spoken word stays above it.
  */
-const silence = -45;
+export const silence = -45;
 
 /**
  * Transcribes the teacher's track with Groq's Whisper for listening review. Whisper times each word on
@@ -84,13 +84,15 @@ const shortest = 4;
 /** Seconds a pause after a comma counts beyond its length, so that a long sentence splits at its commas first. */
 const comma = 0.5;
 
+/** A line of speech: the second it starts at, the second its last word ends at, and what was said. */
+export type SpeechLine = { start: number; end: number; text: string };
+
 /**
- * The teacher's lines in Groq's answer: one sentence each, a long one split at its longest pauses. Groq
- * writes each word with the punctuation after it, so a sentence ends at a word ending in ".", "?" or "!".
- * Whisper can write a sentence nobody said into a long silence, so words where `heard` finds no sound are
- * left out.
+ * The lines in Groq's answer: one sentence each, a long one split at its longest pauses. Groq writes each
+ * word with the punctuation after it, so a sentence ends at a word ending in ".", "?" or "!". Whisper can
+ * write a sentence nobody said into a long silence, so words where `heard` finds no sound are left out.
  */
-export function teacherLines(transcription: unknown, heard: Run[]): TeacherLine[] {
+export function speechLines(transcription: unknown, heard: Run[]): SpeechLine[] {
   const parsed = transcriptionSchema.safeParse(transcription);
   if (!parsed.success) throw new Error("Groqの回答に単語ごとの時刻がありません。");
   const near = (word: Word, margin: number) =>
@@ -100,10 +102,19 @@ export function teacherLines(transcription: unknown, heard: Run[]): TeacherLine[
     sentences.at(-1)?.push(word);
     if (/[.?!]$/.test(word.word)) sentences.push([]);
   }
-  const lines = sentences.flatMap(split).map((line) => ({
-    at: (line.find((w) => near(w, close)) ?? line[0])?.start ?? 0,
-    text: line.map((w) => w.word).join(" "),
-  }));
+  return sentences.flatMap(split).map((line) => {
+    const start = (line.find((w) => near(w, close)) ?? line[0])?.start ?? 0;
+    return {
+      start,
+      end: Math.max(start, line.at(-1)?.end ?? start),
+      text: line.map((w) => w.word).join(" "),
+    };
+  });
+}
+
+/** The teacher's lines in Groq's answer, each at the second it starts. */
+export function teacherLines(transcription: unknown, heard: Run[]): TeacherLine[] {
+  const lines = speechLines(transcription, heard).map(({ start, text }) => ({ at: start, text }));
   if (!lines.length) throw new Error("講師の発話を書き起こせませんでした。");
   return lines;
 }

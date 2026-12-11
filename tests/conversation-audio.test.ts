@@ -6,27 +6,7 @@ import { createConversation } from "../src/conversation";
 import { measureSpeaking } from "../src/metrics";
 import { Store } from "../src/store";
 import { ensureSpeech } from "../src/transcription";
-
-function wave(seconds: number, amplitude = 1000) {
-  const sampleRate = 8000;
-  const size = seconds * sampleRate * 2;
-  const buffer = Buffer.alloc(44 + size);
-  buffer.write("RIFF", 0);
-  buffer.writeUInt32LE(36 + size, 4);
-  buffer.write("WAVEfmt ", 8);
-  buffer.writeUInt32LE(16, 16);
-  buffer.writeUInt16LE(1, 20);
-  buffer.writeUInt16LE(1, 22);
-  buffer.writeUInt32LE(sampleRate, 24);
-  buffer.writeUInt32LE(sampleRate * 2, 28);
-  buffer.writeUInt16LE(2, 32);
-  buffer.writeUInt16LE(16, 34);
-  buffer.write("data", 36);
-  buffer.writeUInt32LE(size, 40);
-  for (let i = 0; i < size / 2; i++)
-    buffer.writeInt16LE(Math.round(Math.sin((i * 220 * 2 * Math.PI) / sampleRate) * amplitude), 44 + i * 2);
-  return buffer;
-}
+import { wave } from "./fakes";
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
   "音声を各AI処理の作業フォルダ内に置き、短い話者録音を超えて空の区間を作らない",
@@ -107,3 +87,87 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))("無音だけの録�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/** A store with a Groq API key and a lesson whose learner track is `student` and teacher track 3 s of sound. */
+function groqLesson(root: string, student: Buffer) {
+  const store = new Store(root);
+  writeFileSync(
+    join(root, "groq.json"),
+    JSON.stringify({ version: 1, apiKey: "gsk_test", savedAt: "2026-12-10T00:00:00.000Z" }),
+  );
+  const lesson = store.merge({
+    id: "groq",
+    date: "2026-12-10",
+    teacher: "Tutor",
+    topic: "",
+    attended: true,
+    phase: "done",
+    reviewed: [],
+    audio: { file: "audio/groq.mp3", origin: "2026-12-10T00:00:00Z", seconds: 3 },
+    tracks: ["Teacher", "Student"].map((role) => ({
+      id: role,
+      role: role as "Teacher" | "Student",
+      start: "2026-12-10T00:00:00Z",
+      mime: "audio/webm",
+      chunks: [],
+    })),
+  });
+  mkdirSync(store.path("work", lesson.id), { recursive: true });
+  writeFileSync(store.path("work", lesson.id, "teacher.mp3"), wave(3));
+  writeFileSync(store.path("work", lesson.id, "student.mp3"), student);
+  return { store, lesson };
+}
+
+/** Answers every request to Groq with `words`, keeping the forms sent. */
+function groqAnswers(words: { word: string; start: number; end: number }[]): FormData[] {
+  const sent: FormData[] = [];
+  globalThis.fetch = (async (_input: string | URL, init?: RequestInit) => {
+    if (init?.body instanceof FormData) sent.push(init.body);
+    return Response.json({ words });
+  }) as unknown as typeof fetch;
+  return sent;
+}
+
+const noGemini = async (): Promise<string> => {
+  throw new Error("Unexpected Gemini call for the learner");
+};
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "GroqのAPIキーがあれば、受講者の発言はGroqが言い淀みも残して書き起こし、計測と会話で同じものを使う",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "dmm-groq-learner-"));
+    const original = globalThis.fetch;
+    try {
+      const { store, lesson } = groqLesson(root, wave(2.5));
+      const sent = groqAnswers([
+        { word: "Um,", start: 0.1, end: 0.3 },
+        { word: "I", start: 0.4, end: 0.5 },
+        { word: "I", start: 0.5, end: 0.6 },
+        { word: "think", start: 0.6, end: 0.9 },
+        { word: "so.", start: 0.9, end: 1.2 },
+        { word: "Uh,", start: 1.4, end: 1.6 },
+        { word: "yes.", start: 1.6, end: 2 },
+      ]);
+      await measureSpeaking(store, lesson, "gemini-test", noGemini);
+      expect(sent).toHaveLength(1);
+      expect((sent[0]?.get("file") as File).name).toEndWith("student.mp3");
+      expect(String(sent[0]?.get("prompt"))).toMatch(/\buh\b.*\bum\b/i);
+      expect(lesson.metrics?.words).toBe(5);
+      expect(lesson.metrics?.model).toBe("whisper-large-v3-turbo");
+      expect(lesson.metrics?.fillersPerMinute).toBeCloseTo(2 / ((lesson.metrics?.learnerSeconds ?? 0) / 60));
+      const saved = await ensureSpeech(store, lesson, "Student", "gemini-test", noGemini);
+      expect(saved.model).toBe("whisper-large-v3-turbo");
+      const conversation = await createConversation(store, lesson, "gemini-test", noGemini, undefined, [
+        "Student",
+      ]);
+      expect(sent).toHaveLength(1);
+      expect(conversation.segments.map((s) => [s.role, s.start, s.end, s.text])).toEqual([
+        ["Student", 0.1, 1.2, "Um, I I think so."],
+        ["Student", 1.4, 2, "Uh, yes."],
+      ]);
+    } finally {
+      globalThis.fetch = original;
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
