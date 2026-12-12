@@ -52,9 +52,10 @@ if (values.help) {
   dmm assess [lesson-id... | all]   録音のあるレッスンのCEFRの目安を判定
   dmm groq                     発言の書き起こしに使うGroqのAPIキーを保存 (キーは非表示で入力)
   dmm groq off                 GroqのAPIキーを削除
-  dmm claude [MODEL]           振り返りを、Claudeが先生と自分の発言の書き起こしから作る
+  dmm claude [MODEL]           振り返りを、Claudeが先生と自分の発言の書き起こしから作り、
+                               会話への質問にもClaudeが答える
                                (claudeコマンドにClaudeのプランでサインイン済みであること。既定: claude-opus-5-5)
-  dmm claude off               振り返りを、Geminiが録音から作る設定に戻す
+  dmm claude off               振り返りと会話への質問を、Geminiに戻す
   dmm records FOLDER           振り返り・書き起こし・ノートをMarkdownでFOLDERのGitリポジトリに書き出し、
                                更新のたびにcommit・push (非公開リポジトリのみ)
   dmm records                  記録の書き出し先を表示
@@ -74,7 +75,7 @@ if (values.help) {
   --port NUMBER     ローカルポート (既定: 4317)
   --model NAME      CEFR判定と、Claudeを使わないときの振り返りのGeminiモデル (既定: gemini-4-hydrogen-high)
   --transcribe-model NAME  Groqを使わないときの発話の書き起こしのGeminiモデル (既定: gemini-4-hydrogen-low)
-  --question-model NAME   会話への質問のGeminiモデル (既定: gemini-4-hydrogen-low)
+  --question-model NAME   Claudeを使わないときの、会話への質問のGeminiモデル (既定: gemini-4-hydrogen-low)
   --no-open        ページを自動で開かない
   --since DATE     自動生成の開始日 (例: 2026-09-01、既定: 初回設定の7日前)
   --interval N     自動確認の間隔 (分、既定: 10)
@@ -215,13 +216,13 @@ async function main(): Promise<void> {
   if (action === "claude") {
     if (positionals[1] === "off") {
       removeClaudeSettings(root);
-      console.log("振り返りを、Geminiが録音から作る設定に戻しました。");
+      console.log("振り返りはGeminiが録音から作り、会話への質問にはGeminiが答える設定に戻しました。");
       return;
     }
     const model = positionals[1] ?? defaultClaudeModel;
     await saveClaudeSettings(root, model);
     console.log(
-      `振り返りを、${model}が先生と自分の発言の書き起こしから作ります。Claudeのプランの利用枠を使います。CEFRの判定はGeminiのままです。`,
+      `振り返りを、${model}が先生と自分の発言の書き起こしから作り、会話への質問にも${model}が答えます。Claudeのプランの利用枠を使います。CEFRの判定はGeminiのままです。`,
     );
     return;
   }

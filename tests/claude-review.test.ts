@@ -14,6 +14,7 @@ import {
   sessionVariables,
 } from "../src/claude";
 import { Companion, reviewWithClaude } from "../src/coach";
+import { readConversation } from "../src/conversation";
 import type { Lesson } from "../src/domain";
 import { groqWhisper } from "../src/groq";
 import { command } from "../src/process";
@@ -426,6 +427,53 @@ test("自分の発言だけの録音トラックがないレッスンは、書�
   expect(target.phase).toBe("error");
   expect(target.error).toContain("dmm claude off");
   expect(asked).toBe(0);
+});
+
+test("dmm claudeを設定していれば会話への質問にClaudeが答え、設定を外すとGeminiが答える", async () => {
+  const dir = root();
+  withGroq(dir);
+  writeFileSync(
+    join(dir, "claude.json"),
+    JSON.stringify({ version: 1, model: "claude-test", savedAt: origin }),
+  );
+  const store = new Store(dir);
+  const target = lesson(store);
+  saveTranscripts(store);
+  const segment = readConversation(store, target.id)?.segments[0];
+  if (!segment) throw new Error("Missing test conversation");
+  const reply = { text: "調子を聞いています。", examples: [], referenceIds: [segment.id] };
+  const asked: string[] = [];
+  const companion = new Companion(
+    store,
+    "no-gemini",
+    noSavedLogin,
+    "no-gemini",
+    {
+      ask: async (request) => {
+        asked.push(request.model);
+        return JSON.stringify({ status: "SUCCESS", response: reply });
+      },
+      clips: async () => [],
+    },
+    "gemini-question",
+    undefined,
+    async (request) => {
+      asked.push(request.model);
+      return reply;
+    },
+  );
+  companion.startConversation(target.id, { segmentId: segment.id, text: "どういう意味？" });
+  await companion.idle();
+  expect(companion.conversationTask?.error).toBe("");
+  rmSync(join(dir, "claude.json"));
+  companion.startConversation(target.id, { segmentId: segment.id, text: "どういう意味？" });
+  await companion.idle();
+  expect(companion.conversationTask?.error).toBe("");
+  expect(asked).toEqual(["claude-test", "gemini-question"]);
+  expect(readConversation(store, target.id)?.segments[0]?.questions.map((q) => q.model)).toEqual([
+    "claude-test",
+    "gemini-question",
+  ]);
 });
 
 test("Claudeで振り返るとき、先生の発言を書き起こせなければ理由を残してClaudeに頼まず、Groqのキーがなければそれを伝える", async () => {

@@ -47,7 +47,7 @@ PowerShellで実行します。
    dmm groq
    ```
 
-6. 振り返りをClaudeに作らせます（任意。5.のGroqのAPIキーが必要です）。設定すると、振り返りは録音を聞かずに、Groqで書き起こした先生と自分の発言からClaudeが作ります。Geminiに頼むのはCEFRの判定と会話への質問だけになります。録音を聞かないため、振り返りに発音の指摘は入りません（CEFRの判定はGeminiが録音を聞いて行い、発音も観点に含みます）。Claudeのプラン（ProやMaxなど）にサインインした[Claude Code](https://claude.com/claude-code)の`claude`コマンドを使います。
+6. 振り返りと会話への質問をClaudeに任せます（任意。5.のGroqのAPIキーが必要です）。設定すると、振り返りは録音を聞かずに、Groqで書き起こした先生と自分の発言からClaudeが作り、会話への質問にもClaudeが答えます。Geminiに頼むのはCEFRの判定だけになります。録音を聞かないため、振り返りに発音の指摘は入りません（CEFRの判定はGeminiが録音を聞いて行い、発音も観点に含みます）。Claudeのプラン（ProやMaxなど）にサインインした[Claude Code](https://claude.com/claude-code)の`claude`コマンドを使います。
 
    ```powershell
    irm https://claude.ai/install.ps1 | iex   # claudeコマンドがなければ入れる
@@ -81,11 +81,11 @@ dmm
 
 音声は時刻ずれを抑えるため90秒以内に分けますが、AIへの依頼は話者ごとにまとめます。通常の25分レッスンでは最大34回だったagyの起動を、未処理の話者につき1回に減らしています。既存の区間キャッシュはモデル設定が変わっても再利用し、無音だけの区間は送信しません。実際のAI側のツール呼び出し回数や消費トークンは、モデルの動作によって変わります。
 
-質問は思考を抑えた設定（既定`gemini-4-hydrogen-low`）を使い、標準では選択した発言と前後の会話（本文合計6,000文字以内）、その発言の直近3件の質問履歴を送ります。過去のやり取りも送信時だけ長さを制限し、保存済みの本文は変更しません。「今回だけレッスン全体を参照」を選んだ質問では全文を送信します。質問を送るたびに新しい回答を作り、同じ質問でも履歴へ追加します。
+質問には、Geminiでは思考を抑えた設定（既定`gemini-4-hydrogen-low`）が答え、`dmm claude`を設定していれば、振り返りと同じClaudeのモデルが答えます。Claudeには回答の指示をClaude Code自身の指示の代わりに渡し、会話と質問は依頼の本文として渡します。標準では選択した発言と前後の会話（本文合計6,000文字以内）、その発言の直近3件の質問履歴を送ります。過去のやり取りも送信時だけ長さを制限し、保存済みの本文は変更しません。「今回だけレッスン全体を参照」を選んだ質問では全文を送信します。質問を送るたびに新しい回答を作り、同じ質問でも履歴へ追加します。
 
 会話ログと質問履歴は`analyses/<id>.conversation.json`に保存します。ページを離れても処理は続きますが、アプリを終了すると進行中の処理は止まります。成功した区間や回答は保存され、失敗時の再試行では不足分だけを処理します。会話作成・質問は自動リトライを行わず、利用上限のエラーでは後続の依頼も止めます。
 
-Groqを使わないときの録音の書き起こしは`--transcribe-model`、質問への回答は`--question-model`で指定します。CEFRと、`dmm claude`を設定していないときの振り返りのモデルは`--model`です。時刻はAIによる推定なので、必要な箇所は録音でも確認してください。
+Groqを使わないときの録音の書き起こしは`--transcribe-model`、`dmm claude`を設定していないときの質問への回答は`--question-model`で指定します。CEFRと、`dmm claude`を設定していないときの振り返りのモデルは`--model`です。時刻はAIによる推定なので、必要な箇所は録音でも確認してください。
 
 ```sh
 dmm sync                 # 新しい履歴・録音一覧の同期
@@ -182,10 +182,10 @@ dmm records off                                # 書き出しを止める
 
 ## 必要なもの
 
-- `agy`: ログイン済みのCLI。CEFR判定と、`dmm claude`を設定していないときの振り返りは`--model`（既定 `gemini-4-hydrogen-high`）、GroqのAPIキーがないときの発話の書き起こしは`--transcribe-model`、会話への質問は`--question-model`（どちらも既定 `gemini-4-hydrogen-low`）で実行します。使えるモデルはAntigravityのプランで異なり、`agy models`で確かめられます。既定のGemini 4 Hydrogenはどのプランでも使えます。
+- `agy`: ログイン済みのCLI。CEFR判定と、`dmm claude`を設定していないときの振り返りは`--model`（既定 `gemini-4-hydrogen-high`）、GroqのAPIキーがないときの発話の書き起こしは`--transcribe-model`、`dmm claude`を設定していないときの会話への質問は`--question-model`（どちらも既定 `gemini-4-hydrogen-low`）で実行します。使えるモデルはAntigravityのプランで異なり、`agy models`で確かめられます。既定のGemini 4 Hydrogenはどのプランでも使えます。
 - `ffmpeg` / `ffprobe`: 話者ごとに分かれた録音の復元と時刻合わせ。
 - GroqのAPIキー（任意）: 自分と先生の発言の書き起こしに使います。[GroqCloud](https://console.groq.com/keys)で作成し、`dmm groq`で非表示のまま入力します。Groqがキーを受け付けたら`groq.json`（`0600`）に保存し、起動中のアプリにもそのまま反映されます。`dmm groq off`で削除します。1回のレッスンで先生と自分の録音（25分のレッスンで合わせて約3,000秒）を送るため、無料のプランの上限（2026年12月時点で1時間に音声7,200秒）では、1時間に2レッスンほど書き起こせます。
-- `claude`（任意）: Claudeのプランにサインインした[Claude Code](https://claude.com/claude-code)のCLI。`dmm claude`を設定すると、振り返りを`claude -p`で作ります。`dmm claude`は、GroqのAPIキーが保存されていることと、`claude auth status`でClaudeのプランにサインインしていることを確かめてから`claude.json`に保存し、起動中のアプリにも次の振り返りから反映します。モデルは`dmm claude claude-sonnet-5-5`のように指定できます（既定 `claude-opus-5-5`）。`dmm claude off`で、Geminiが録音から振り返る設定に戻します。`claude`には環境変数のAPIキー（`ANTHROPIC_API_KEY`など）を渡さず、振り返りのたびにClaudeのプランにサインインしていることを確かめて、プランの利用枠を使います。利用上限を超えた分は、Claudeのアカウントで追加の使用量（extra usage）を有効にしているときだけ課金されます。Windowsでは、npmで入れた`claude`（`claude.cmd`）は使えないので、ネイティブ版を入れてください。利用上限に達したときは、上限がリセットされてから振り返りをやり直してください。
+- `claude`（任意）: Claudeのプランにサインインした[Claude Code](https://claude.com/claude-code)のCLI。`dmm claude`を設定すると、振り返りと会話への質問の回答を`claude -p`で作ります。`dmm claude`は、GroqのAPIキーが保存されていることと、`claude auth status`でClaudeのプランにサインインしていることを確かめてから`claude.json`に保存し、起動中のアプリにも次の振り返りから反映します。モデルは`dmm claude claude-sonnet-5-5`のように指定できます（既定 `claude-opus-5-5`）。`dmm claude off`で、Geminiが録音から振り返り、質問に答える設定に戻します。`claude`には環境変数のAPIキー（`ANTHROPIC_API_KEY`など）を渡さず、振り返りや質問のたびにClaudeのプランにサインインしていることを確かめて、プランの利用枠を使います。利用上限を超えた分は、Claudeのアカウントで追加の使用量（extra usage）を有効にしているときだけ課金されます。Windowsでは、npmで入れた`claude`（`claude.cmd`）は使えないので、ネイティブ版を入れてください。利用上限に達したときは、上限がリセットされてから振り返りや質問をやり直してください。
 
 ```sh
 brew install ffmpeg
@@ -215,7 +215,7 @@ install -m 755 dist/dmm ~/.local/bin/dmm
 | `credentials.json` | メールアドレスとログインセッション。パスワードは保存しません |
 | `saved-login.json` | Windowsのみ。自動再ログイン用のメールアドレスとパスワード。DPAPIで暗号化し、同じWindowsユーザーでのみ復号できます（macOSはキーチェーンに保存） |
 | `groq.json` | 発言の書き起こしに使うGroqのAPIキー |
-| `claude.json` | 振り返りを作るClaudeのモデル（`dmm claude`の設定） |
+| `claude.json` | 振り返りと会話への質問に使うClaudeのモデル（`dmm claude`の設定） |
 | `records.json` | 記録の書き出し先のフォルダ |
 | `library.json` | 履歴・分析結果・自分で書いた表現・残したアドバイス・復習済みとお気に入りの記録 |
 | `manifest.json` | 取得日時・条件・取得月・件数 |
@@ -261,7 +261,7 @@ bun run dev -- --no-open
 - `src/metrics.ts`: 発話区間・書き起こしからの発話指標
 - `src/teacher-transcript.ts`, `src/learner-transcript.ts`, `src/groq.ts`: GroqのWhisperによる講師と受講者の発言の時刻つき書き起こしと、APIキーの保存
 - `src/gemini.ts`: agy経由のGemini呼び出しと回答の取り出し
-- `src/claude.ts`, `src/transcript-review.ts`: claudeコマンドで書き起こしから振り返りを作る処理と、その設定
+- `src/claude.ts`, `src/transcript-review.ts`: claudeコマンドの呼び出しと設定、書き起こしから振り返りを作る処理
 - `src/store.ts`: 永続化と中断後の復旧
 - `src/server.ts`, `src/web/`: localhost限定のAPIと振り返りページ
 
