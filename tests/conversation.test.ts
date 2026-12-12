@@ -2,8 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ClaudeRequest } from "../src/claude";
 import {
   answerConversationQuestion,
+  answerConversationQuestionWithClaude,
+  answerSchema,
   type Conversation,
   type ConversationAI,
   createConversation,
@@ -276,6 +279,58 @@ test("回答を追記して保存し、架空の参照IDを除去し、生成失
     }),
   ).rejects.toThrow("offline");
   expect(readConversation(store, lesson.id)).toEqual(saved);
+});
+
+test("Claudeには回答の指示をシステムプロンプトに、質問と会話をJSONだけの本文にして渡し、Geminiには同じ指示のあとにJSONを続ける", async () => {
+  const { store, lesson } = fixture();
+  atomicJson(store.path("analyses", "lesson.conversation.json"), document());
+  const requests: ClaudeRequest[] = [];
+  await answerConversationQuestionWithClaude(
+    store,
+    lesson,
+    "teacher-0",
+    "どう返す？",
+    "claude-test",
+    async (request) => {
+      requests.push(request);
+      return { ...answer, referenceIds: ["teacher-0", "not-real"] };
+    },
+  );
+  const request = requests[0];
+  if (!request) throw new Error("Claude was not asked");
+  expect(request.system).toContain("英会話の復習を助けるコーチ");
+  expect(request.system).not.toContain("どう返す？");
+  const context = JSON.parse(request.prompt);
+  expect(context.question).toBe("どう返す？");
+  expect(context.selected.id).toBe("teacher-0");
+  expect(request.model).toBe("claude-test");
+  expect(request.schema).toBe(answerSchema);
+  expect(request.workDir).toBe(store.path("work", lesson.id));
+  expect(request.log).toStartWith(store.path("analyses", "lesson-question-"));
+  let prompt = "";
+  await answerConversationQuestion(store, lesson, "teacher-0", "もう一度", "gemini-test", async (r) => {
+    prompt = r.prompt;
+    return envelope(answer);
+  });
+  expect(prompt).toStartWith(`${request.system}\n{`);
+  const saved = readConversation(store, lesson.id)?.segments[0]?.questions;
+  expect(saved?.map((q) => [q.model, q.answer.referenceIds])).toEqual([
+    ["claude-test", ["teacher-0"]],
+    ["gemini-test", ["teacher-0"]],
+  ]);
+  await expect(
+    answerConversationQuestionWithClaude(
+      store,
+      lesson,
+      "teacher-0",
+      "もっと短く",
+      "claude-test",
+      async () => {
+        throw new Error("Claudeのプランの利用上限に達しました。");
+      },
+    ),
+  ).rejects.toThrow("利用上限");
+  expect(readConversation(store, lesson.id)?.segments[0]?.questions).toHaveLength(2);
 });
 
 test("既存の時刻なし本文はAIなしで表示し、講師だけを追加して質問履歴を保持する", async () => {

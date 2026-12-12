@@ -4,6 +4,7 @@ import { askClaude, type ClaudeAI, readClaudeSettings } from "./claude";
 import { eachConcurrently } from "./concurrency";
 import {
   answerConversationQuestion,
+  answerConversationQuestionWithClaude,
   type ConversationAI,
   type ConversationClips,
   type ConversationTask,
@@ -147,10 +148,11 @@ export class Companion {
       ask: askGemini,
       clips: conversationClips,
     },
+    /** Answers questions about the conversation unless Claude does. */
     readonly questionModel: string = transcriptionModel,
     /** Writes a lesson's teacher transcript; tests replace it to stay off Groq. */
     private readonly transcriber = transcribeTeacher,
-    /** Writes reviews once `dmm claude` is set; tests replace it to stay off Claude. */
+    /** Writes reviews and answers questions once `dmm claude` is set; tests replace it to stay off Claude. */
     private readonly claude: ClaudeAI = askClaude,
   ) {}
   /** Shares the existing work lock so recording preparation and AI jobs cannot overwrite each other. */
@@ -169,15 +171,27 @@ export class Companion {
     void (async () => {
       try {
         if (question) {
-          await answerConversationQuestion(
-            this.store,
-            lesson,
-            question.segmentId,
-            question.text,
-            this.questionModel,
-            this.conversationTools.ask,
-            question.wholeLesson,
-          );
+          const claude = readClaudeSettings(this.store.root);
+          if (claude)
+            await answerConversationQuestionWithClaude(
+              this.store,
+              lesson,
+              question.segmentId,
+              question.text,
+              claude.model,
+              this.claude,
+              question.wholeLesson,
+            );
+          else
+            await answerConversationQuestion(
+              this.store,
+              lesson,
+              question.segmentId,
+              question.text,
+              this.questionModel,
+              this.conversationTools.ask,
+              question.wholeLesson,
+            );
         } else {
           await this.signedIn(() => prepareAudio(this.store, lesson));
           // With Groq set up, the teacher's side is its transcript, which spends none of the Gemini quota.
