@@ -1,6 +1,6 @@
 import { speakerAudio, timeline } from "./audio";
 import type { Lesson } from "./domain";
-import { groqWhisper, transcribeWithGroq } from "./groq";
+import { learnerWhisper, transcribeWithGroq } from "./groq";
 import { speechRuns } from "./metrics";
 import { atomicJson, type Store } from "./store";
 import { silence, speechLines } from "./teacher-transcript";
@@ -23,7 +23,7 @@ export async function transcribeLearner(
 ): Promise<SpeechTranscript> {
   const audio = await speakerAudio(store, lesson, "Student");
   const [answer, heard] = await Promise.all([
-    transcribeWithGroq(apiKey, audio, style),
+    transcribeWithGroq(apiKey, audio, style, learnerWhisper),
     speechRuns(audio, silence),
   ]);
   // Groq's answer is kept, as the analyses' raw output is, so a surprising transcript can be inspected.
@@ -31,7 +31,7 @@ export async function transcribeLearner(
   const lines = speechLines(answer, heard);
   if (!lines.length) throw new Error("受講者の発話を書き起こせませんでした。");
   const transcript: SpeechTranscript = {
-    model: groqWhisper,
+    model: learnerWhisper,
     transcribedAt: new Date().toISOString(),
     transcript: lines.map((line) => line.text).join("\n"),
     segments: lines.map((line, i) => ({ id: `student-line-${i}`, ...line })),

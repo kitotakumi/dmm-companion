@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { speakerAudio } from "./audio";
 import type { Lesson } from "./domain";
-import { groqWhisper, readGroqSettings, transcribeWithGroq } from "./groq";
+import { readGroqSettings, teacherWhisper, transcribeWithGroq } from "./groq";
 import { type Run, speechRuns } from "./metrics";
 import { atomicJson, type Store } from "./store";
 
@@ -47,7 +47,7 @@ export async function transcribeTeacher(store: Store, lesson: Lesson): Promise<v
     throw new Error("先生の発言の書き起こしにはGroqのAPIキーが必要です。dmm groqで設定してください。");
   const audio = await speakerAudio(store, lesson, "Teacher");
   const [transcription, heard] = await Promise.all([
-    transcribeWithGroq(settings.apiKey, audio, style),
+    transcribeWithGroq(settings.apiKey, audio, style, teacherWhisper),
     speechRuns(audio, silence),
   ]);
   // Groq's answer is kept, as the analyses' raw output is, so a surprising transcript can be inspected.
@@ -55,11 +55,11 @@ export async function transcribeTeacher(store: Store, lesson: Lesson): Promise<v
   const lines = teacherLines(transcription, heard);
   const transcribedAt = new Date().toISOString();
   atomicJson(store.path("analyses", `${lesson.id}.teacher.json`), {
-    model: groqWhisper,
+    model: teacherWhisper,
     transcribedAt,
     lines,
   });
-  lesson.teacherTranscript = { model: groqWhisper, transcribedAt, lines: lines.length };
+  lesson.teacherTranscript = { model: teacherWhisper, transcribedAt, lines: lines.length };
   delete lesson.teacherTranscriptError;
   store.save();
 }

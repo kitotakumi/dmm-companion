@@ -10,8 +10,17 @@ export const groqSettingsSchema = z.object({
 });
 export type GroqSettings = z.infer<typeof groqSettingsSchema>;
 
-/** The Whisper model Groq transcribes with: large-v3 made faster by a smaller decoder. */
-export const groqWhisper = "whisper-large-v3-turbo";
+/**
+ * The Whisper model the learner is transcribed with: large-v3 made faster by a smaller decoder. Prompted
+ * with them, it writes the uh and um the speaking figures count.
+ */
+export const learnerWhisper = "whisper-large-v3-turbo";
+/**
+ * The Whisper model the teacher is transcribed with. Groq limits the audio seconds each model takes an
+ * hour, and the free plan's hourly allowance holds one track of a 25-minute lesson but not two; with the
+ * teacher on another model than the learner, a lesson's two tracks go through one after the other.
+ */
+export const teacherWhisper = "whisper-large-v3";
 
 const api = "https://api.groq.com/openai/v1";
 const settingsPath = (root: string) => join(root, "groq.json");
@@ -43,15 +52,20 @@ export function removeGroqKey(root: string): void {
 const attempts = 3;
 
 /**
- * Transcribes an English recording with Groq's Whisper, timing each word on the recording, and returns
- * Groq's answer. A dropped connection or a failure on Groq's side is retried, and so is a
+ * Transcribes an English recording with Groq's Whisper `model`, timing each word on the recording, and
+ * returns Groq's answer. A dropped connection or a failure on Groq's side is retried, and so is a
  * rate limit that lifts within two minutes; a longer one is reported with how long to wait.
  */
-export async function transcribeWithGroq(apiKey: string, file: string, prompt: string): Promise<unknown> {
+export async function transcribeWithGroq(
+  apiKey: string,
+  file: string,
+  prompt: string,
+  model: string,
+): Promise<unknown> {
   for (let attempt = 1; ; attempt++) {
     const form = new FormData();
     form.append("file", Bun.file(file), basename(file));
-    form.append("model", groqWhisper);
+    form.append("model", model);
     form.append("language", "en");
     form.append("temperature", "0");
     form.append("prompt", prompt);

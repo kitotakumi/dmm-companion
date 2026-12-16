@@ -16,7 +16,7 @@ import {
 import { Companion, reviewWithClaude } from "../src/coach";
 import { readConversation } from "../src/conversation";
 import type { Lesson } from "../src/domain";
-import { groqWhisper } from "../src/groq";
+import { learnerWhisper, teacherWhisper } from "../src/groq";
 import { command } from "../src/process";
 import { Store } from "../src/store";
 import {
@@ -73,7 +73,7 @@ function saveTranscripts(store: Store): void {
   writeFileSync(
     store.path("analyses", "claude.teacher.json"),
     JSON.stringify({
-      model: groqWhisper,
+      model: teacherWhisper,
       transcribedAt: origin,
       lines: [
         { at: 1, text: "Hello! How are you?" },
@@ -84,7 +84,7 @@ function saveTranscripts(store: Store): void {
   writeFileSync(
     store.path("analyses", "claude.learner.json"),
     JSON.stringify({
-      model: groqWhisper,
+      model: learnerWhisper,
       transcribedAt: origin,
       transcript: "Um, I I think so.\nYeah.",
       segments: [
@@ -350,12 +350,12 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
       writeFileSync(
         s.path("analyses", `${l.id}.teacher.json`),
         JSON.stringify({
-          model: groqWhisper,
+          model: teacherWhisper,
           transcribedAt: origin,
           lines: [{ at: 0, text: "Hello! How are you?" }],
         }),
       );
-      l.teacherTranscript = { model: groqWhisper, transcribedAt: origin, lines: 1 };
+      l.teacherTranscript = { model: teacherWhisper, transcribedAt: origin, lines: 1 };
     };
     const prompts: string[] = [];
     let unavailable = true;
@@ -389,7 +389,7 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
     expect(groqRequests).toBe(1);
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("[0:00] 講師: Hello! How are you?\n[0:00] 受講者: Um, I I think so.");
-    expect(target.metrics?.model).toBe(groqWhisper);
+    expect(target.metrics?.model).toBe(learnerWhisper);
     expect(target.metrics?.words).toBe(4);
     expect(target.assessmentError).toContain("Gemini");
   },

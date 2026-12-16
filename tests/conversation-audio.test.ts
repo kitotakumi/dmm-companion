@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createConversation } from "../src/conversation";
 import { measureSpeaking } from "../src/metrics";
 import { Store } from "../src/store";
-import { ensureSpeech } from "../src/transcription";
+import { transcribeTeacher } from "../src/teacher-transcript";
+import { ensureSpeech, readSpeech } from "../src/transcription";
 import { wave } from "./fakes";
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
@@ -165,6 +166,30 @@ test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
         ["Student", 0.1, 1.2, "Um, I I think so."],
         ["Student", 1.4, 2, "Uh, yes."],
       ]);
+    } finally {
+      globalThis.fetch = original;
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))(
+  "先生の発言はwhisper-large-v3、自分の発言はwhisper-large-v3-turboと、Groqの利用上限が別々のモデルで書き起こす",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "dmm-groq-models-"));
+    const original = globalThis.fetch;
+    try {
+      const { store, lesson } = groqLesson(root, wave(2.5));
+      const sent = groqAnswers([{ word: "Hello.", start: 0.1, end: 0.5 }]);
+      await transcribeTeacher(store, lesson);
+      await ensureSpeech(store, lesson, "Student", "gemini-test", noGemini);
+      expect(sent.map((form) => [basename((form.get("file") as File).name), form.get("model")])).toEqual([
+        ["teacher.mp3", "whisper-large-v3"],
+        ["student.mp3", "whisper-large-v3-turbo"],
+      ]);
+      expect(lesson.teacherTranscript?.model).toBe("whisper-large-v3");
+      expect(readSpeech(store, lesson, "Teacher")?.model).toBe("whisper-large-v3");
+      expect(readSpeech(store, lesson, "Student")?.model).toBe("whisper-large-v3-turbo");
     } finally {
       globalThis.fetch = original;
       rmSync(root, { recursive: true, force: true });
