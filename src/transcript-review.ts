@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { feedbackSchema, type Lesson } from "./domain";
-import { groqWhisper } from "./groq";
+import { learnerWhisper } from "./groq";
 import type { Store } from "./store";
 import { clock } from "./timestamps";
 import { readSpeech } from "./transcription";
@@ -65,7 +65,7 @@ export function transcriptReviewPrompt(store: Store, lesson: Lesson): string {
     throw new Error("受講者の発言の書き起こしがないため、振り返りを作れません。");
   // Whisper, prompted with them, writes hesitations as said; Gemini's transcripts may leave them out.
   const hesitations =
-    learner?.model === groqWhisper
+    learner?.model === learnerWhisper
       ? "受講者の発言は、uh・umなどの言い淀みや言い直しも言ったとおりに書いています。"
       : "受講者の発言の書き起こしは、uh・umなどの言い淀みや言い直しを省いていることがあります。";
   return `講師: ${lesson.teacher}。受講者は日本人の英語学習者です。
